@@ -1,0 +1,1358 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>لوحة تحكم تحليلات المخزون التفاعلية</title>
+    
+    <!-- خط Cairo من Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    
+    <!-- مكتبة Tailwind CSS للتصميم المتجاوب والحديث -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Cairo', 'sans-serif'],
+                    },
+                    colors: {
+                        brand: {
+                            50: '#eff6ff',
+                            100: '#dbeafe',
+                            500: '#3b82f6',
+                            600: '#2563eb',
+                            700: '#1d4ed8',
+                            900: '#1e3a8a',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+
+    <!-- مكتبة Chart.js للرسوم البيانية -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- مكتبة SheetJS لقراءة ملفات Excel -->
+    <script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+    <!-- مكتبة أيقونات Lucide -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <style>
+        body {
+            font-family: 'Cairo', sans-serif;
+            transition: background-color 0.3s ease, color 0.3s ease;
+        }
+        /* تحسين شريط التمرير */
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: rgba(156, 163, 175, 0.5);
+            border-radius: 9999px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: rgba(107, 114, 128, 0.8);
+        }
+        /* تأثير النبض لزر القراءة الصوتية أثناء التحدث */
+        @keyframes pulse-ring {
+            0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); }
+            70% { transform: scale(1); box-shadow: 0 0 0 10px rgba(16, 185, 129, 0); }
+            100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+        }
+        .speaking-active {
+            animation: pulse-ring 1.5s infinite;
+        }
+        .chart-container {
+            position: relative;
+            width: 100%;
+            height: 290px;
+        }
+        .chart-container-lg {
+            position: relative;
+            width: 100%;
+            height: 320px;
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 min-h-screen flex flex-col">
+
+    <!-- إشعار عائم (Toast Notification) بدلاً من alert -->
+    <div id="toast-container" class="fixed bottom-5 left-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+    <!-- الشريط العلوي الثابت (Header) -->
+    <header class="sticky top-0 z-40 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 shadow-sm">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5">
+            <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+                
+                <!-- الشعار والعنوان -->
+                <div class="flex items-center gap-3">
+                    <div class="p-2.5 bg-blue-600 text-white rounded-xl shadow-md shadow-blue-600/20">
+                        <i data-lucide="bar-chart-3" class="w-6 h-6"></i>
+                    </div>
+                    <div>
+                        <h1 id="dashboard-title" class="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+                            لوحة تحكم تحليلات المخزون
+                        </h1>
+                        <p id="dataset-subtitle" class="text-xs sm:text-sm text-slate-500 dark:text-slate-400 font-medium">
+                            البيانات الافتراضية المدمجة (50 سجل مخزون)
+                        </p>
+                    </div>
+                </div>
+
+                <!-- أزرار الإجراءات السريعة -->
+                <div class="flex flex-wrap items-center gap-2.5">
+                    
+                    <!-- زر رفع ملف Excel -->
+                    <label for="excel-upload" class="cursor-pointer inline-flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white text-sm font-bold rounded-xl shadow-sm transition-all">
+                        <i data-lucide="upload-cloud" class="w-4 h-4"></i>
+                        <span>رفع ملف Excel</span>
+                        <input type="file" id="excel-upload" accept=".xlsx, .xls, .csv" class="hidden" />
+                    </label>
+
+                    <!-- زر القراءة الصوتية (TTS) -->
+                    <button id="tts-btn" type="button" class="inline-flex items-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white text-sm font-bold rounded-xl shadow-sm transition-all">
+                        <i id="tts-icon" data-lucide="volume-2" class="w-4 h-4"></i>
+                        <span id="tts-text">قراءة الملخص صوتياً</span>
+                    </button>
+
+                    <!-- زر التبديل بين الوضع الليلي والفاتح -->
+                    <button id="theme-toggle" type="button" aria-label="تبديل المظهر" class="inline-flex items-center justify-center p-2.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl border border-slate-200 dark:border-slate-700 transition-all active:scale-95">
+                        <i id="theme-icon-sun" data-lucide="sun" class="w-5 h-5 hidden dark:block text-amber-400"></i>
+                        <i id="theme-icon-moon" data-lucide="moon" class="w-5 h-5 block dark:hidden text-slate-700"></i>
+                    </button>
+
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- المحتوى الرئيسي -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+        <!-- شريط الفلاتر التفاعلية (Interactive Filter Bar) -->
+        <section class="bg-white dark:bg-slate-900 rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-slate-800 shadow-sm">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-4 pb-3 border-b border-slate-100 dark:border-slate-800">
+                <div class="flex items-center gap-2 text-slate-800 dark:text-slate-200 font-bold">
+                    <i data-lucide="filter" class="w-5 h-5 text-blue-600 dark:text-blue-400"></i>
+                    <span>أزرار التصفية التفاعلية الفورية</span>
+                </div>
+                <button id="reset-filters-btn" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 dark:hover:bg-rose-900/50 rounded-lg transition-colors">
+                    <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
+                    <span>إعادة ضبط الفلاتر</span>
+                </button>
+            </div>
+
+            <!-- حاوية الفلاتر الديناميكية (تتكيف مع ملف المخزون أو أي ملف Excel جديد) -->
+            <div id="dynamic-filters-container" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                <!-- يتم توليد الفلاتر هنا عبر JavaScript -->
+            </div>
+        </section>
+
+        <!-- بطاقات مؤشرات الأداء الرئيسية (KPI Cards) -->
+        <section id="kpi-section" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <!-- يتم توليد البطاقات الأربعة هنا ديناميكياً -->
+        </section>
+
+        <!-- قسم الرسوم البيانية التفاعلية (الأولوية البصرية الكبرى) -->
+        <section id="charts-grid" class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            
+            <!-- الرسم البياني 1: إجمالي القيمة والكميات حسب الفئة (Bar Chart) -->
+            <div class="lg:col-span-7 bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col">
+                <div class="flex items-center justify-between mb-3">
+                    <div>
+                        <h2 id="chart1-title" class="text-base sm:text-lg font-bold text-slate-900 dark:text-white">القيمة الإجمالية (SAR) والكميات حسب الفئة</h2>
+                        <p id="chart1-sub" class="text-xs text-slate-500 dark:text-slate-400">مقارنة مالية وكمية عبر تصنيفات المخزون</p>
+                    </div>
+                    <span class="p-2 bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 rounded-lg">
+                        <i data-lucide="bar-chart-2" class="w-5 h-5"></i>
+                    </span>
+                </div>
+                <div class="chart-container-lg flex-1">
+                    <canvas id="chart1"></canvas>
+                </div>
+            </div>
+
+            <!-- الرسم البياني 2: توزيع الأصناف حسب حالة المنتج (Doughnut Chart) -->
+            <div class="lg:col-span-5 bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col">
+                <div class="flex items-center justify-between mb-3">
+                    <div>
+                        <h2 id="chart2-title" class="text-base sm:text-lg font-bold text-slate-900 dark:text-white">توزيع الأصناف حسب الحالة</h2>
+                        <p id="chart2-sub" class="text-xs text-slate-500 dark:text-slate-400">نسبة المنتجات الجديدة والمستعملة والتالفة</p>
+                    </div>
+                    <span class="p-2 bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 rounded-lg">
+                        <i data-lucide="pie-chart" class="w-5 h-5"></i>
+                    </span>
+                </div>
+                <div class="chart-container-lg flex-1">
+                    <canvas id="chart2"></canvas>
+                </div>
+            </div>
+
+            <!-- الرسم البياني 3: أعلى الدول الموردة من حيث قيمة المخزون (Horizontal Bar Chart) -->
+            <div class="lg:col-span-6 bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col">
+                <div class="flex items-center justify-between mb-3">
+                    <div>
+                        <h2 id="chart3-title" class="text-base sm:text-lg font-bold text-slate-900 dark:text-white">أعلى الدول الموردة (القيمة بالريال)</h2>
+                        <p id="chart3-sub" class="text-xs text-slate-500 dark:text-slate-400">ترتيب الدول حسب إجمالي قيمة التوريد</p>
+                    </div>
+                    <span class="p-2 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 rounded-lg">
+                        <i data-lucide="globe" class="w-5 h-5"></i>
+                    </span>
+                </div>
+                <div class="chart-container flex-1">
+                    <canvas id="chart3"></canvas>
+                </div>
+            </div>
+
+            <!-- الرسم البياني 4: الجدول الزمني لعمليات إعادة التخزين (Line/Area Chart) -->
+            <div class="lg:col-span-6 bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col">
+                <div class="flex items-center justify-between mb-3">
+                    <div>
+                        <h2 id="chart4-title" class="text-base sm:text-lg font-bold text-slate-900 dark:text-white">الجدول الزمني لإعادة التخزين (شهرياً)</h2>
+                        <p id="chart4-sub" class="text-xs text-slate-500 dark:text-slate-400">تدفق قيمة المخزون الموردة عبر الأشهر</p>
+                    </div>
+                    <span class="p-2 bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400 rounded-lg">
+                        <i data-lucide="trending-up" class="w-5 h-5"></i>
+                    </span>
+                </div>
+                <div class="chart-container flex-1">
+                    <canvas id="chart4"></canvas>
+                </div>
+            </div>
+
+            <!-- الرسم البياني 5: توزيع المخزون حسب مواقع المستودعات وحالة المخزون (Stacked Bar Chart) -->
+            <div id="chart5-card" class="lg:col-span-12 bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col">
+                <div class="flex items-center justify-between mb-3">
+                    <div>
+                        <h2 id="chart5-title" class="text-base sm:text-lg font-bold text-slate-900 dark:text-white">توزيع الكميات حسب مواقع المستودعات وحالة التوفر</h2>
+                        <p id="chart5-sub" class="text-xs text-slate-500 dark:text-slate-400">تحليل السعة وحالة المخزون (متوفر مقابل منخفض) لكل موقع مستودع</p>
+                    </div>
+                    <span class="p-2 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 rounded-lg">
+                        <i data-lucide="warehouse" class="w-5 h-5"></i>
+                    </span>
+                </div>
+                <div class="chart-container flex-1">
+                    <canvas id="chart5"></canvas>
+                </div>
+            </div>
+
+        </section>
+
+        <!-- قسم سفلي مدمج وقابل للطي لعرض ملخص السجلات المصفاة (أولوية ثانوية بعد الرسوميات) -->
+        <section class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
+            <button id="toggle-table-btn" type="button" class="w-full px-5 py-4 flex items-center justify-between text-right bg-slate-50/70 dark:bg-slate-800/40 hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors">
+                <div class="flex items-center gap-2.5">
+                    <i data-lucide="table-2" class="w-5 h-5 text-slate-600 dark:text-slate-400"></i>
+                    <span class="font-bold text-slate-800 dark:text-slate-200 text-sm sm:text-base">جدول ملخص السجلات المصفاة</span>
+                    <span id="table-count-badge" class="px-2.5 py-0.5 text-xs font-bold bg-blue-100 text-blue-700 dark:bg-blue-900/60 dark:text-blue-300 rounded-full">50 سجل</span>
+                </div>
+                <div class="flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    <span id="table-toggle-label">إظهار الجدول</span>
+                    <i id="table-chevron" data-lucide="chevron-down" class="w-4 h-4 transition-transform duration-200"></i>
+                </div>
+            </button>
+            
+            <div id="table-wrapper" class="hidden border-t border-slate-200 dark:border-slate-800">
+                <div class="overflow-x-auto max-h-80">
+                    <table class="w-full text-right text-sm border-collapse">
+                        <thead id="summary-table-head" class="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 sticky top-0 z-10 text-xs uppercase">
+                            <!-- رؤوس الأعمدة ديناميكية -->
+                        </thead>
+                        <tbody id="summary-table-body" class="divide-y divide-slate-100 dark:divide-slate-800 text-slate-700 dark:text-slate-300">
+                            <!-- صفوف البيانات ديناميكية -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- تذييل الصفحة -->
+    <footer class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-4 text-center text-xs text-slate-500 dark:text-slate-400 border-t border-slate-200/60 dark:border-slate-800/60 mt-4">
+        لوحة تحكم ذكية لتحليل بيانات المخزون وملفات Excel — تدعم التصفية التفاعلية، القراءة الصوتية العربية، والنمط الليلي
+    </footer>
+
+    <script>
+        // ============================================================================
+        // 1. البيانات الافتراضية المدمجة (50 سجل مخزون)
+        // ============================================================================
+        const INITIAL_INVENTORY_DATA = [
+            {"Item_ID":"ITM0001","Item_Name":"Food Item 107","Category":"Food","Quantity_in_Stock":169,"Reorder_Level":55,"Unit_Price_SAR":989.72,"Total_Value_SAR":167262.68,"Supplier_Name":"Koch, Reilly and Sanders","Supplier_Country":"France","Last_Restock_Date":"2025-02-13","Next_Restock_Planned":"2025-05-14","Warehouse_Location":"D3","Expiry_Date":"2027-01-06","Condition":"Used","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0002","Item_Name":"Cosmetics Item 612","Category":"Cosmetics","Quantity_in_Stock":387,"Reorder_Level":86,"Unit_Price_SAR":1541.97,"Total_Value_SAR":596742.39,"Supplier_Name":"Sanders-Campbell","Supplier_Country":"Turkey","Last_Restock_Date":"2025-07-13","Next_Restock_Planned":"2025-10-07","Warehouse_Location":"A3","Expiry_Date":"2027-05-11","Condition":"Damaged","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0003","Item_Name":"Furniture Item 196","Category":"Furniture","Quantity_in_Stock":247,"Reorder_Level":70,"Unit_Price_SAR":842.71,"Total_Value_SAR":208149.37,"Supplier_Name":"Hughes-Diaz","Supplier_Country":"USA","Last_Restock_Date":"2025-03-17","Next_Restock_Planned":"2025-05-22","Warehouse_Location":"D4","Expiry_Date":"","Condition":"New","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0004","Item_Name":"Cosmetics Item 188","Category":"Cosmetics","Quantity_in_Stock":22,"Reorder_Level":79,"Unit_Price_SAR":1955.44,"Total_Value_SAR":43019.68,"Supplier_Name":"Hamilton-Salas","Supplier_Country":"France","Last_Restock_Date":"2025-08-04","Next_Restock_Planned":"2025-08-27","Warehouse_Location":"B5","Expiry_Date":"2027-04-23","Condition":"New","Stock_Status":"Low Stock"},
+            {"Item_ID":"ITM0005","Item_Name":"Stationery Item 413","Category":"Stationery","Quantity_in_Stock":269,"Reorder_Level":28,"Unit_Price_SAR":1443.07,"Total_Value_SAR":388185.83,"Supplier_Name":"Leonard, Miller and Sharp","Supplier_Country":"Saudi Arabia","Last_Restock_Date":"2025-05-24","Next_Restock_Planned":"2025-08-02","Warehouse_Location":"B1","Expiry_Date":"","Condition":"New","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0006","Item_Name":"Furniture Item 323","Category":"Furniture","Quantity_in_Stock":7,"Reorder_Level":94,"Unit_Price_SAR":626.69,"Total_Value_SAR":4386.83,"Supplier_Name":"Cole LLC","Supplier_Country":"France","Last_Restock_Date":"2025-03-08","Next_Restock_Planned":"2025-04-25","Warehouse_Location":"E5","Expiry_Date":"","Condition":"Damaged","Stock_Status":"Low Stock"},
+            {"Item_ID":"ITM0007","Item_Name":"Food Item 236","Category":"Food","Quantity_in_Stock":151,"Reorder_Level":68,"Unit_Price_SAR":1050.17,"Total_Value_SAR":158575.67,"Supplier_Name":"Powers-Anderson","Supplier_Country":"China","Last_Restock_Date":"2025-02-22","Next_Restock_Planned":"2025-03-09","Warehouse_Location":"D3","Expiry_Date":"2026-05-28","Condition":"New","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0008","Item_Name":"Clothing Item 806","Category":"Clothing","Quantity_in_Stock":308,"Reorder_Level":22,"Unit_Price_SAR":1908.3,"Total_Value_SAR":587756.4,"Supplier_Name":"Curtis-Lopez","Supplier_Country":"Germany","Last_Restock_Date":"2025-02-16","Next_Restock_Planned":"2025-03-03","Warehouse_Location":"C2","Expiry_Date":"","Condition":"Used","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0009","Item_Name":"Cosmetics Item 741","Category":"Cosmetics","Quantity_in_Stock":293,"Reorder_Level":42,"Unit_Price_SAR":294.28,"Total_Value_SAR":86224.04,"Supplier_Name":"Blackburn-Flores","Supplier_Country":"USA","Last_Restock_Date":"2025-07-21","Next_Restock_Planned":"2025-09-26","Warehouse_Location":"E1","Expiry_Date":"2027-06-21","Condition":"Used","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0010","Item_Name":"Tools Item 170","Category":"Tools","Quantity_in_Stock":358,"Reorder_Level":74,"Unit_Price_SAR":1422.83,"Total_Value_SAR":509373.14,"Supplier_Name":"Shea Ltd","Supplier_Country":"UAE","Last_Restock_Date":"2025-08-05","Next_Restock_Planned":"2025-10-07","Warehouse_Location":"C5","Expiry_Date":"","Condition":"New","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0011","Item_Name":"Cosmetics Item 657","Category":"Cosmetics","Quantity_in_Stock":475,"Reorder_Level":64,"Unit_Price_SAR":1276.1,"Total_Value_SAR":606147.5,"Supplier_Name":"Bennett-Williams","Supplier_Country":"China","Last_Restock_Date":"2025-07-10","Next_Restock_Planned":"2025-09-23","Warehouse_Location":"A3","Expiry_Date":"2026-02-02","Condition":"Used","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0012","Item_Name":"Clothing Item 849","Category":"Clothing","Quantity_in_Stock":70,"Reorder_Level":100,"Unit_Price_SAR":474.72,"Total_Value_SAR":33230.4,"Supplier_Name":"Velez, Myers and Brown","Supplier_Country":"Germany","Last_Restock_Date":"2025-06-04","Next_Restock_Planned":"2025-07-07","Warehouse_Location":"A1","Expiry_Date":"","Condition":"Damaged","Stock_Status":"Low Stock"},
+            {"Item_ID":"ITM0013","Item_Name":"Furniture Item 724","Category":"Furniture","Quantity_in_Stock":132,"Reorder_Level":95,"Unit_Price_SAR":1786.91,"Total_Value_SAR":235872.12,"Supplier_Name":"Thompson-Mays","Supplier_Country":"France","Last_Restock_Date":"2025-07-06","Next_Restock_Planned":"2025-09-29","Warehouse_Location":"E3","Expiry_Date":"","Condition":"New","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0014","Item_Name":"Food Item 489","Category":"Food","Quantity_in_Stock":310,"Reorder_Level":93,"Unit_Price_SAR":1068.95,"Total_Value_SAR":331374.5,"Supplier_Name":"Morales, Cordova and Adams","Supplier_Country":"Turkey","Last_Restock_Date":"2025-07-19","Next_Restock_Planned":"2025-10-16","Warehouse_Location":"D3","Expiry_Date":"2026-11-12","Condition":"Damaged","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0015","Item_Name":"Tools Item 738","Category":"Tools","Quantity_in_Stock":68,"Reorder_Level":47,"Unit_Price_SAR":969.36,"Total_Value_SAR":65916.48,"Supplier_Name":"Price, Ruiz and Jones","Supplier_Country":"China","Last_Restock_Date":"2025-02-15","Next_Restock_Planned":"2025-04-24","Warehouse_Location":"B3","Expiry_Date":"","Condition":"New","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0016","Item_Name":"Electronics Item 869","Category":"Electronics","Quantity_in_Stock":112,"Reorder_Level":47,"Unit_Price_SAR":708.62,"Total_Value_SAR":79365.44,"Supplier_Name":"Mejia, Davis and Davis","Supplier_Country":"India","Last_Restock_Date":"2025-02-14","Next_Restock_Planned":"2025-05-06","Warehouse_Location":"D1","Expiry_Date":"","Condition":"Damaged","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0017","Item_Name":"Furniture Item 350","Category":"Furniture","Quantity_in_Stock":204,"Reorder_Level":33,"Unit_Price_SAR":1347.85,"Total_Value_SAR":274961.4,"Supplier_Name":"Moses-Montes","Supplier_Country":"Saudi Arabia","Last_Restock_Date":"2025-07-22","Next_Restock_Planned":"2025-09-26","Warehouse_Location":"D1","Expiry_Date":"","Condition":"New","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0018","Item_Name":"Clothing Item 968","Category":"Clothing","Quantity_in_Stock":113,"Reorder_Level":85,"Unit_Price_SAR":88.13,"Total_Value_SAR":9958.69,"Supplier_Name":"Bird PLC","Supplier_Country":"Japan","Last_Restock_Date":"2025-04-07","Next_Restock_Planned":"2025-06-28","Warehouse_Location":"B5","Expiry_Date":"","Condition":"New","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0019","Item_Name":"Food Item 662","Category":"Food","Quantity_in_Stock":446,"Reorder_Level":94,"Unit_Price_SAR":488.25,"Total_Value_SAR":217759.5,"Supplier_Name":"Hernandez, Burton and Jackson","Supplier_Country":"Turkey","Last_Restock_Date":"2025-04-26","Next_Restock_Planned":"2025-05-15","Warehouse_Location":"D1","Expiry_Date":"2027-03-23","Condition":"New","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0020","Item_Name":"Furniture Item 408","Category":"Furniture","Quantity_in_Stock":452,"Reorder_Level":57,"Unit_Price_SAR":120.92,"Total_Value_SAR":54655.84,"Supplier_Name":"Evans, Jackson and Martinez","Supplier_Country":"UAE","Last_Restock_Date":"2025-07-30","Next_Restock_Planned":"2025-10-08","Warehouse_Location":"C3","Expiry_Date":"","Condition":"Used","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0021","Item_Name":"Stationery Item 440","Category":"Stationery","Quantity_in_Stock":146,"Reorder_Level":82,"Unit_Price_SAR":1259.5,"Total_Value_SAR":183887.0,"Supplier_Name":"Gordon-Kemp","Supplier_Country":"France","Last_Restock_Date":"2025-06-30","Next_Restock_Planned":"2025-09-26","Warehouse_Location":"D1","Expiry_Date":"","Condition":"Damaged","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0022","Item_Name":"Clothing Item 891","Category":"Clothing","Quantity_in_Stock":39,"Reorder_Level":30,"Unit_Price_SAR":1566.87,"Total_Value_SAR":61107.93,"Supplier_Name":"Johnson-Jenkins","Supplier_Country":"USA","Last_Restock_Date":"2025-06-30","Next_Restock_Planned":"2025-07-30","Warehouse_Location":"D4","Expiry_Date":"","Condition":"Used","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0023","Item_Name":"Furniture Item 920","Category":"Furniture","Quantity_in_Stock":288,"Reorder_Level":93,"Unit_Price_SAR":1770.0,"Total_Value_SAR":509760.0,"Supplier_Name":"Crawford LLC","Supplier_Country":"USA","Last_Restock_Date":"2025-02-23","Next_Restock_Planned":"2025-03-16","Warehouse_Location":"E1","Expiry_Date":"","Condition":"Used","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0024","Item_Name":"Furniture Item 709","Category":"Furniture","Quantity_in_Stock":262,"Reorder_Level":78,"Unit_Price_SAR":1341.87,"Total_Value_SAR":351569.94,"Supplier_Name":"Jones, White and Shepard","Supplier_Country":"Germany","Last_Restock_Date":"2025-07-07","Next_Restock_Planned":"2025-08-31","Warehouse_Location":"E3","Expiry_Date":"","Condition":"Used","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0025","Item_Name":"Tools Item 728","Category":"Tools","Quantity_in_Stock":119,"Reorder_Level":51,"Unit_Price_SAR":559.48,"Total_Value_SAR":66578.12,"Supplier_Name":"Flynn PLC","Supplier_Country":"UAE","Last_Restock_Date":"2025-07-23","Next_Restock_Planned":"2025-08-22","Warehouse_Location":"E3","Expiry_Date":"","Condition":"New","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0026","Item_Name":"Clothing Item 425","Category":"Clothing","Quantity_in_Stock":449,"Reorder_Level":80,"Unit_Price_SAR":290.7,"Total_Value_SAR":130524.3,"Supplier_Name":"Watson-Fields","Supplier_Country":"Italy","Last_Restock_Date":"2025-06-04","Next_Restock_Planned":"2025-07-08","Warehouse_Location":"D2","Expiry_Date":"","Condition":"Damaged","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0027","Item_Name":"Tools Item 778","Category":"Tools","Quantity_in_Stock":290,"Reorder_Level":45,"Unit_Price_SAR":1619.8,"Total_Value_SAR":469742.0,"Supplier_Name":"Dennis PLC","Supplier_Country":"Japan","Last_Restock_Date":"2025-02-15","Next_Restock_Planned":"2025-05-13","Warehouse_Location":"A3","Expiry_Date":"","Condition":"Used","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0028","Item_Name":"Electronics Item 834","Category":"Electronics","Quantity_in_Stock":313,"Reorder_Level":86,"Unit_Price_SAR":309.78,"Total_Value_SAR":96961.14,"Supplier_Name":"Dillon, Zamora and Hardy","Supplier_Country":"France","Last_Restock_Date":"2025-06-03","Next_Restock_Planned":"2025-08-01","Warehouse_Location":"D5","Expiry_Date":"","Condition":"Used","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0029","Item_Name":"Cosmetics Item 320","Category":"Cosmetics","Quantity_in_Stock":154,"Reorder_Level":69,"Unit_Price_SAR":1394.29,"Total_Value_SAR":214720.66,"Supplier_Name":"Green, Benson and Dixon","Supplier_Country":"Japan","Last_Restock_Date":"2025-03-24","Next_Restock_Planned":"2025-06-13","Warehouse_Location":"C4","Expiry_Date":"2026-04-28","Condition":"Damaged","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0030","Item_Name":"Tools Item 119","Category":"Tools","Quantity_in_Stock":492,"Reorder_Level":53,"Unit_Price_SAR":1628.96,"Total_Value_SAR":801448.32,"Supplier_Name":"Guzman and Sons","Supplier_Country":"Italy","Last_Restock_Date":"2025-02-15","Next_Restock_Planned":"2025-04-22","Warehouse_Location":"E5","Expiry_Date":"","Condition":"Damaged","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0031","Item_Name":"Tools Item 775","Category":"Tools","Quantity_in_Stock":189,"Reorder_Level":75,"Unit_Price_SAR":462.91,"Total_Value_SAR":87489.99,"Supplier_Name":"Zavala Inc","Supplier_Country":"Italy","Last_Restock_Date":"2025-04-21","Next_Restock_Planned":"2025-05-20","Warehouse_Location":"E2","Expiry_Date":"","Condition":"Used","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0032","Item_Name":"Electronics Item 311","Category":"Electronics","Quantity_in_Stock":194,"Reorder_Level":39,"Unit_Price_SAR":1421.38,"Total_Value_SAR":275747.72,"Supplier_Name":"Guzman, Brooks and Jacobs","Supplier_Country":"Italy","Last_Restock_Date":"2025-03-12","Next_Restock_Planned":"2025-04-10","Warehouse_Location":"B2","Expiry_Date":"","Condition":"Damaged","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0033","Item_Name":"Cosmetics Item 457","Category":"Cosmetics","Quantity_in_Stock":268,"Reorder_Level":44,"Unit_Price_SAR":182.73,"Total_Value_SAR":48971.64,"Supplier_Name":"Robbins, Jones and Lester","Supplier_Country":"UAE","Last_Restock_Date":"2025-05-15","Next_Restock_Planned":"2025-06-11","Warehouse_Location":"D2","Expiry_Date":"2026-02-25","Condition":"Used","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0034","Item_Name":"Tools Item 971","Category":"Tools","Quantity_in_Stock":84,"Reorder_Level":93,"Unit_Price_SAR":1665.53,"Total_Value_SAR":139904.52,"Supplier_Name":"Torres-Bishop","Supplier_Country":"Japan","Last_Restock_Date":"2025-04-09","Next_Restock_Planned":"2025-06-22","Warehouse_Location":"D2","Expiry_Date":"","Condition":"New","Stock_Status":"Low Stock"},
+            {"Item_ID":"ITM0035","Item_Name":"Tools Item 185","Category":"Tools","Quantity_in_Stock":270,"Reorder_Level":35,"Unit_Price_SAR":937.2,"Total_Value_SAR":253044.0,"Supplier_Name":"Hampton-Edwards","Supplier_Country":"USA","Last_Restock_Date":"2025-08-08","Next_Restock_Planned":"2025-10-11","Warehouse_Location":"D2","Expiry_Date":"","Condition":"Damaged","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0036","Item_Name":"Clothing Item 908","Category":"Clothing","Quantity_in_Stock":134,"Reorder_Level":62,"Unit_Price_SAR":139.32,"Total_Value_SAR":18668.88,"Supplier_Name":"Banks-Holder","Supplier_Country":"Italy","Last_Restock_Date":"2025-03-05","Next_Restock_Planned":"2025-05-22","Warehouse_Location":"A3","Expiry_Date":"","Condition":"Used","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0037","Item_Name":"Cosmetics Item 242","Category":"Cosmetics","Quantity_in_Stock":117,"Reorder_Level":72,"Unit_Price_SAR":636.42,"Total_Value_SAR":74461.14,"Supplier_Name":"Pittman and Sons","Supplier_Country":"France","Last_Restock_Date":"2025-03-04","Next_Restock_Planned":"2025-04-15","Warehouse_Location":"C3","Expiry_Date":"2026-01-14","Condition":"Damaged","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0038","Item_Name":"Tools Item 963","Category":"Tools","Quantity_in_Stock":261,"Reorder_Level":51,"Unit_Price_SAR":695.76,"Total_Value_SAR":181593.36,"Supplier_Name":"Murphy-Martin","Supplier_Country":"Italy","Last_Restock_Date":"2025-07-04","Next_Restock_Planned":"2025-08-31","Warehouse_Location":"E1","Expiry_Date":"","Condition":"Damaged","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0039","Item_Name":"Stationery Item 524","Category":"Stationery","Quantity_in_Stock":194,"Reorder_Level":69,"Unit_Price_SAR":788.52,"Total_Value_SAR":152972.88,"Supplier_Name":"Garrett-Sims","Supplier_Country":"Japan","Last_Restock_Date":"2025-02-11","Next_Restock_Planned":"2025-03-21","Warehouse_Location":"D2","Expiry_Date":"","Condition":"Used","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0040","Item_Name":"Stationery Item 374","Category":"Stationery","Quantity_in_Stock":396,"Reorder_Level":30,"Unit_Price_SAR":1732.79,"Total_Value_SAR":686184.84,"Supplier_Name":"Butler-Moreno","Supplier_Country":"India","Last_Restock_Date":"2025-07-05","Next_Restock_Planned":"2025-07-20","Warehouse_Location":"E3","Expiry_Date":"","Condition":"New","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0041","Item_Name":"Food Item 363","Category":"Food","Quantity_in_Stock":474,"Reorder_Level":31,"Unit_Price_SAR":740.28,"Total_Value_SAR":350892.72,"Supplier_Name":"Harrington Group","Supplier_Country":"Germany","Last_Restock_Date":"2025-05-05","Next_Restock_Planned":"2025-06-10","Warehouse_Location":"A2","Expiry_Date":"2026-11-04","Condition":"Damaged","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0042","Item_Name":"Furniture Item 181","Category":"Furniture","Quantity_in_Stock":266,"Reorder_Level":47,"Unit_Price_SAR":1030.95,"Total_Value_SAR":274232.7,"Supplier_Name":"Gates-Frey","Supplier_Country":"Japan","Last_Restock_Date":"2025-03-25","Next_Restock_Planned":"2025-04-20","Warehouse_Location":"C2","Expiry_Date":"","Condition":"New","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0043","Item_Name":"Tools Item 242","Category":"Tools","Quantity_in_Stock":499,"Reorder_Level":71,"Unit_Price_SAR":1370.89,"Total_Value_SAR":684074.11,"Supplier_Name":"Morris-Schaefer","Supplier_Country":"USA","Last_Restock_Date":"2025-02-19","Next_Restock_Planned":"2025-03-22","Warehouse_Location":"B5","Expiry_Date":"","Condition":"Damaged","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0044","Item_Name":"Electronics Item 718","Category":"Electronics","Quantity_in_Stock":259,"Reorder_Level":68,"Unit_Price_SAR":1008.2,"Total_Value_SAR":261123.8,"Supplier_Name":"Reed PLC","Supplier_Country":"China","Last_Restock_Date":"2025-04-04","Next_Restock_Planned":"2025-04-26","Warehouse_Location":"C2","Expiry_Date":"","Condition":"Damaged","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0045","Item_Name":"Electronics Item 636","Category":"Electronics","Quantity_in_Stock":123,"Reorder_Level":44,"Unit_Price_SAR":242.31,"Total_Value_SAR":29804.13,"Supplier_Name":"Parker-Graham","Supplier_Country":"USA","Last_Restock_Date":"2025-07-31","Next_Restock_Planned":"2025-09-06","Warehouse_Location":"E5","Expiry_Date":"","Condition":"Used","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0046","Item_Name":"Furniture Item 270","Category":"Furniture","Quantity_in_Stock":275,"Reorder_Level":97,"Unit_Price_SAR":1482.91,"Total_Value_SAR":407800.25,"Supplier_Name":"Sosa-Taylor","Supplier_Country":"Japan","Last_Restock_Date":"2025-05-05","Next_Restock_Planned":"2025-05-26","Warehouse_Location":"D5","Expiry_Date":"","Condition":"New","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0047","Item_Name":"Food Item 697","Category":"Food","Quantity_in_Stock":53,"Reorder_Level":50,"Unit_Price_SAR":1659.68,"Total_Value_SAR":87963.04,"Supplier_Name":"Mitchell Group","Supplier_Country":"India","Last_Restock_Date":"2025-08-05","Next_Restock_Planned":"2025-08-28","Warehouse_Location":"B5","Expiry_Date":"2026-11-06","Condition":"New","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0048","Item_Name":"Cosmetics Item 896","Category":"Cosmetics","Quantity_in_Stock":298,"Reorder_Level":50,"Unit_Price_SAR":1872.77,"Total_Value_SAR":558085.46,"Supplier_Name":"Castillo, Davis and Lee","Supplier_Country":"Turkey","Last_Restock_Date":"2025-05-12","Next_Restock_Planned":"2025-06-03","Warehouse_Location":"B5","Expiry_Date":"2026-12-21","Condition":"Damaged","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0049","Item_Name":"Clothing Item 518","Category":"Clothing","Quantity_in_Stock":394,"Reorder_Level":67,"Unit_Price_SAR":990.72,"Total_Value_SAR":390343.68,"Supplier_Name":"Jimenez, Stevenson and Bailey","Supplier_Country":"China","Last_Restock_Date":"2025-05-11","Next_Restock_Planned":"2025-06-27","Warehouse_Location":"B1","Expiry_Date":"","Condition":"Used","Stock_Status":"In Stock"},
+            {"Item_ID":"ITM0050","Item_Name":"Stationery Item 476","Category":"Stationery","Quantity_in_Stock":338,"Reorder_Level":86,"Unit_Price_SAR":413.44,"Total_Value_SAR":139742.72,"Supplier_Name":"King Ltd","Supplier_Country":"China","Last_Restock_Date":"2025-06-05","Next_Restock_Planned":"2025-07-03","Warehouse_Location":"E1","Expiry_Date":"","Condition":"New","Stock_Status":"In Stock"}
+        ];
+
+        // ============================================================================
+        // 2. حالة التطبيق (Application State)
+        // ============================================================================
+        const state = {
+            rawData: [...INITIAL_INVENTORY_DATA],
+            filteredData: [...INITIAL_INVENTORY_DATA],
+            schemaMode: 'inventory', // 'inventory' أو 'generic'
+            genericMeta: {
+                catCols: [],
+                numCols: [],
+                dateCol: null
+            },
+            filters: {}, // يتم تعبئتها ديناميكياً
+            charts: {},
+            isSpeaking: false,
+            tableExpanded: false
+        };
+
+        // قواميس ترجمة القيم القياسية للعرض العربي الواضح مع الاحتفاظ بالقيمة الأصلية للتصفية
+        const VALUE_LABELS_AR = {
+            'ALL': 'الكل',
+            'In Stock': 'متوفر (In Stock)',
+            'Low Stock': 'مخزون منخفض (Low Stock)',
+            'New': 'جديد (New)',
+            'Used': 'مستعمل (Used)',
+            'Damaged': 'تالف (Damaged)',
+            'Food': 'أغذية (Food)',
+            'Cosmetics': 'مستحضرات تجميل',
+            'Furniture': 'أثاث (Furniture)',
+            'Stationery': 'قرطاسية',
+            'Clothing': 'ملابس (Clothing)',
+            'Tools': 'أدوات ومعدات',
+            'Electronics': 'إلكترونيات'
+        };
+
+        const MONTH_NAMES_AR = {
+            '01': 'يناير', '02': 'فبراير', '03': 'مارس', '04': 'أبريل',
+            '05': 'مايو', '06': 'يونيو', '07': 'يوليو', '08': 'أغسطس',
+            '09': 'سبتمبر', '10': 'أكتوبر', '11': 'نوفمبر', '12': 'ديسمبر'
+        };
+
+        // ============================================================================
+        // 3. دوال مساعدة للتنسيق والإشعارات
+        // ============================================================================
+        function formatNumber(num, decimals = 0) {
+            if (isNaN(num) || num === null) return '0';
+            return Number(num).toLocaleString('en-US', {
+                minimumFractionDigits: decimals,
+                maximumFractionDigits: decimals
+            });
+        }
+
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            const colors = {
+                success: 'bg-emerald-600 text-white',
+                error: 'bg-rose-600 text-white',
+                info: 'bg-slate-800 dark:bg-slate-700 text-white'
+            };
+            toast.className = `${colors[type] || colors.info} px-4 py-3 rounded-xl shadow-lg text-sm font-bold flex items-center gap-2 transition-all duration-300 transform translate-y-2 opacity-0 pointer-events-auto`;
+            toast.innerHTML = `<span>${message}</span>`;
+            container.appendChild(toast);
+
+            requestAnimationFrame(() => {
+                toast.classList.remove('translate-y-2', 'opacity-0');
+            });
+
+            setTimeout(() => {
+                toast.classList.add('opacity-0', 'translate-y-2');
+                setTimeout(() => toast.remove(), 300);
+            }, 3500);
+        }
+
+        // ============================================================================
+        // 4. اكتشاف هيكل البيانات وبناء الفلاتر الديناميكية
+        // ============================================================================
+        function detectSchema(data) {
+            if (!data || data.length === 0) return;
+            const keys = Object.keys(data[0]);
+            const requiredInventoryKeys = ['Category', 'Quantity_in_Stock', 'Total_Value_SAR', 'Condition', 'Stock_Status'];
+            const isInventory = requiredInventoryKeys.every(k => keys.includes(k));
+
+            if (isInventory) {
+                state.schemaMode = 'inventory';
+                state.filters = {
+                    Stock_Status: 'ALL',
+                    Condition: 'ALL',
+                    Category: 'ALL',
+                    Supplier_Country: 'ALL'
+                };
+            } else {
+                state.schemaMode = 'generic';
+                // تحليل الأعمدة تلقائياً
+                const catCols = [];
+                const numCols = [];
+                let dateCol = null;
+
+                keys.forEach(key => {
+                    const sampleValues = data.map(row => row[key]).filter(v => v !== null && v !== undefined && v !== '');
+                    if (sampleValues.length === 0) return;
+
+                    // فحص إذا كان عمود تاريخ
+                    if (!dateCol && (key.toLowerCase().includes('date') || key.includes('تاريخ') || /^\d{4}-\d{2}-\d{2}/.test(String(sampleValues[0])))) {
+                        dateCol = key;
+                        return;
+                    }
+
+                    // فحص إذا كان عمود رقمي
+                    const numericCount = sampleValues.filter(v => !isNaN(parseFloat(v)) && isFinite(v)).length;
+                    if (numericCount / sampleValues.length > 0.8 && !key.toLowerCase().includes('id')) {
+                        numCols.push(key);
+                    } else {
+                        const uniqueCount = new Set(sampleValues.map(String)).size;
+                        if (uniqueCount >= 2 && uniqueCount <= 40) {
+                            catCols.push(key);
+                        }
+                    }
+                });
+
+                state.genericMeta = {
+                    catCols: catCols.slice(0, 4),
+                    numCols: numCols.slice(0, 3),
+                    dateCol: dateCol
+                };
+
+                state.filters = {};
+                state.genericMeta.catCols.forEach(col => {
+                    state.filters[col] = 'ALL';
+                });
+            }
+        }
+
+        function buildFilterControls() {
+            const container = document.getElementById('dynamic-filters-container');
+            container.innerHTML = '';
+
+            if (state.schemaMode === 'inventory') {
+                // 1. أزرار تصفية سريعة لحالة المخزون (Pills)
+                const stockStatuses = ['ALL', ...new Set(state.rawData.map(d => d.Stock_Status).filter(Boolean))];
+                container.appendChild(createPillFilterGroup('حالة المخزون (Stock Status)', 'Stock_Status', stockStatuses));
+
+                // 2. أزرار تصفية سريعة لحالة المنتج (Pills)
+                const conditions = ['ALL', ...new Set(state.rawData.map(d => d.Condition).filter(Boolean))];
+                container.appendChild(createPillFilterGroup('حالة المنتج (Condition)', 'Condition', conditions));
+
+                // 3. قائمة/أزرار تصفية حسب الفئة (Category)
+                const categories = ['ALL', ...new Set(state.rawData.map(d => d.Category).filter(Boolean))];
+                container.appendChild(createSelectFilterGroup('الفئة (Category)', 'Category', categories));
+
+                // 4. قائمة تصفية حسب بلد المورد (Supplier_Country)
+                const countries = ['ALL', ...new Set(state.rawData.map(d => d.Supplier_Country).filter(Boolean)).values()].sort();
+                container.appendChild(createSelectFilterGroup('بلد المورد (Supplier Country)', 'Supplier_Country', countries));
+
+            } else {
+                // وضع الملف العام المرفوع ديناميكياً
+                if (state.genericMeta.catCols.length === 0) {
+                    container.innerHTML = `<p class="text-sm text-slate-500 col-span-full">لم يتم العثور على أعمدة تصنيفية مناسبة للتصفية في هذا الملف.</p>`;
+                    return;
+                }
+                state.genericMeta.catCols.forEach((col, idx) => {
+                    const uniqueVals = ['ALL', ...new Set(state.rawData.map(d => String(d[col] || '')).filter(Boolean))];
+                    if (idx < 2 && uniqueVals.length <= 6) {
+                        container.appendChild(createPillFilterGroup(col, col, uniqueVals));
+                    } else {
+                        container.appendChild(createSelectFilterGroup(col, col, uniqueVals));
+                    }
+                });
+            }
+        }
+
+        function createPillFilterGroup(label, filterKey, options) {
+            const wrapper = document.createElement('div');
+            wrapper.className = 'flex flex-col gap-2';
+            
+            const title = document.createElement('span');
+            title.className = 'text-xs font-bold text-slate-500 dark:text-slate-400';
+            title.textContent = label;
+            wrapper.appendChild(title);
+
+            const btnRow = document.createElement('div');
+            btnRow.className = 'flex flex-wrap gap-1.5';
+
+            options.forEach(opt => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.dataset.filterKey = filterKey;
+                btn.dataset.filterVal = opt;
+                const isActive = state.filters[filterKey] === opt;
+                
+                btn.className = isActive
+                    ? 'px-3 py-1.5 rounded-xl text-xs font-bold bg-blue-600 text-white shadow-sm transition-all cursor-pointer'
+                    : 'px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition-all cursor-pointer';
+                
+                btn.textContent = VALUE_LABELS_AR[opt] || opt;
+                btn.addEventListener('click', () => {
+                    state.filters[filterKey] = opt;
+                    updateFilterUIState();
+                    applyFiltersAndRender();
+                });
+                btnRow.appendChild(btn);
+            });
+
+            wrapper.appendChild(btnRow);
+            return wrapper;
+        }
+
+        function createSelectFilterGroup(label, filterKey, options) {
+            const wrapper = document.createElement('div');
+            wrapper.className = 'flex flex-col gap-2';
+
+            const title = document.createElement('label');
+            title.className = 'text-xs font-bold text-slate-500 dark:text-slate-400';
+            title.textContent = label;
+            wrapper.appendChild(title);
+
+            const select = document.createElement('select');
+            select.dataset.filterKey = filterKey;
+            select.className = 'w-full px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all cursor-pointer';
+
+            options.forEach(opt => {
+                const optionEl = document.createElement('option');
+                optionEl.value = opt;
+                optionEl.textContent = opt === 'ALL' ? 'الكل (جميع القيم)' : (VALUE_LABELS_AR[opt] || opt);
+                if (state.filters[filterKey] === opt) optionEl.selected = true;
+                select.appendChild(optionEl);
+            });
+
+            select.addEventListener('change', (e) => {
+                state.filters[filterKey] = e.target.value;
+                applyFiltersAndRender();
+            });
+
+            wrapper.appendChild(select);
+            return wrapper;
+        }
+
+        function updateFilterUIState() {
+            // تحديث مظهر الأزرار (Pills)
+            document.querySelectorAll('#dynamic-filters-container button[data-filter-key]').forEach(btn => {
+                const key = btn.dataset.filterKey;
+                const val = btn.dataset.filterVal;
+                const isActive = state.filters[key] === val;
+                btn.className = isActive
+                    ? 'px-3 py-1.5 rounded-xl text-xs font-bold bg-blue-600 text-white shadow-sm transition-all cursor-pointer'
+                    : 'px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition-all cursor-pointer';
+            });
+
+            // تحديث القوائم المنسدلة (Selects)
+            document.querySelectorAll('#dynamic-filters-container select[data-filter-key]').forEach(sel => {
+                const key = sel.dataset.filterKey;
+                sel.value = state.filters[key] || 'ALL';
+            });
+        }
+
+        // ============================================================================
+        // 5. تطبيق الفلاتر وتحديث المؤشرات والرسوميات والجدول
+        // ============================================================================
+        function applyFiltersAndRender() {
+            state.filteredData = state.rawData.filter(row => {
+                return Object.entries(state.filters).every(([key, filterVal]) => {
+                    if (!filterVal || filterVal === 'ALL') return true;
+                    return String(row[key]) === String(filterVal);
+                });
+            });
+
+            renderKPIs();
+            renderCharts();
+            renderSummaryTable();
+        }
+
+        function renderKPIs() {
+            const kpiSection = document.getElementById('kpi-section');
+            const data = state.filteredData;
+
+            if (state.schemaMode === 'inventory') {
+                const totalValue = data.reduce((sum, item) => sum + (parseFloat(item.Total_Value_SAR) || 0), 0);
+                const totalQty = data.reduce((sum, item) => sum + (parseFloat(item.Quantity_in_Stock) || 0), 0);
+                const itemCount = data.length;
+                const avgPrice = itemCount > 0 
+                    ? data.reduce((sum, item) => sum + (parseFloat(item.Unit_Price_SAR) || 0), 0) / itemCount 
+                    : 0;
+                const lowStockCount = data.filter(item => item.Stock_Status === 'Low Stock').length;
+                const damagedCount = data.filter(item => item.Condition === 'Damaged').length;
+
+                kpiSection.innerHTML = `
+                    <!-- بطاقة 1: إجمالي قيمة المخزون -->
+                    <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 shadow-sm flex items-start justify-between">
+                        <div>
+                            <p class="text-xs font-bold text-slate-500 dark:text-slate-400">إجمالي قيمة المخزون</p>
+                            <h3 class="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white mt-1.5">${formatNumber(totalValue, 2)} <span class="text-xs font-bold text-blue-600 dark:text-blue-400">ر.س</span></h3>
+                            <p class="text-xs text-emerald-600 dark:text-emerald-400 font-semibold mt-1">القيمة الإجمالية للأصناف المحددة</p>
+                        </div>
+                        <div class="p-3 bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 rounded-xl">
+                            <i data-lucide="wallet" class="w-6 h-6"></i>
+                        </div>
+                    </div>
+
+                    <!-- بطاقة 2: إجمالي الكميات المتوفرة -->
+                    <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 shadow-sm flex items-start justify-between">
+                        <div>
+                            <p class="text-xs font-bold text-slate-500 dark:text-slate-400">إجمالي الكميات المتوفرة</p>
+                            <h3 class="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white mt-1.5">${formatNumber(totalQty)} <span class="text-xs font-bold text-slate-500">وحدة</span></h3>
+                            <p class="text-xs text-slate-500 dark:text-slate-400 font-semibold mt-1">الرصيد الفعلي في المستودعات</p>
+                        </div>
+                        <div class="p-3 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 rounded-xl">
+                            <i data-lucide="boxes" class="w-6 h-6"></i>
+                        </div>
+                    </div>
+
+                    <!-- بطاقة 3: عدد الأصناف ومتوسط السعر -->
+                    <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 shadow-sm flex items-start justify-between">
+                        <div>
+                            <p class="text-xs font-bold text-slate-500 dark:text-slate-400">عدد الأصناف المعروضة</p>
+                            <h3 class="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white mt-1.5">${formatNumber(itemCount)} <span class="text-xs font-bold text-slate-500">صنف</span></h3>
+                            <p class="text-xs text-purple-600 dark:text-purple-400 font-semibold mt-1">متوسط سعر الوحدة: ${formatNumber(avgPrice, 1)} ر.س</p>
+                        </div>
+                        <div class="p-3 bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400 rounded-xl">
+                            <i data-lucide="package-check" class="w-6 h-6"></i>
+                        </div>
+                    </div>
+
+                    <!-- بطاقة 4: تنبيهات المخزون المنخفض والتالف -->
+                    <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-rose-200 dark:border-rose-900/60 shadow-sm flex items-start justify-between">
+                        <div>
+                            <p class="text-xs font-bold text-rose-600 dark:text-rose-400">تنبيهات المخزون والجودة</p>
+                            <div class="flex items-center gap-3 mt-1.5">
+                                <div>
+                                    <span class="text-xl font-extrabold text-amber-600 dark:text-amber-400">${lowStockCount}</span>
+                                    <span class="text-xs font-bold text-slate-600 dark:text-slate-300">منخفض</span>
+                                </div>
+                                <span class="text-slate-300 dark:text-slate-700">|</span>
+                                <div>
+                                    <span class="text-xl font-extrabold text-rose-600 dark:text-rose-400">${damagedCount}</span>
+                                    <span class="text-xs font-bold text-slate-600 dark:text-slate-300">تالف</span>
+                                </div>
+                            </div>
+                            <p class="text-xs text-slate-500 dark:text-slate-400 font-semibold mt-1">تتطلب مراجعة وإعادة طلب</p>
+                        </div>
+                        <div class="p-3 bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 rounded-xl">
+                            <i data-lucide="alert-triangle" class="w-6 h-6"></i>
+                        </div>
+                    </div>
+                `;
+            } else {
+                // مؤشرات أداء ديناميكية لأي ملف Excel عام
+                const num1 = state.genericMeta.numCols[0];
+                const num2 = state.genericMeta.numCols[1];
+                const sum1 = num1 ? data.reduce((s, r) => s + (parseFloat(r[num1]) || 0), 0) : data.length;
+                const avg1 = (num1 && data.length > 0) ? sum1 / data.length : 0;
+                const sum2 = num2 ? data.reduce((s, r) => s + (parseFloat(r[num2]) || 0), 0) : 0;
+
+                kpiSection.innerHTML = `
+                    <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 shadow-sm flex items-start justify-between">
+                        <div>
+                            <p class="text-xs font-bold text-slate-500 dark:text-slate-400">إجمالي السجلات المصفاة</p>
+                            <h3 class="text-2xl font-extrabold text-slate-900 dark:text-white mt-1.5">${formatNumber(data.length)}</h3>
+                            <p class="text-xs text-blue-600 dark:text-blue-400 font-semibold mt-1">من أصل ${formatNumber(state.rawData.length)} سجل</p>
+                        </div>
+                        <div class="p-3 bg-blue-50 dark:bg-blue-950/60 text-blue-600 rounded-xl"><i data-lucide="database" class="w-6 h-6"></i></div>
+                    </div>
+                    <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 shadow-sm flex items-start justify-between">
+                        <div>
+                            <p class="text-xs font-bold text-slate-500 dark:text-slate-400">${num1 ? 'مجموع: ' + num1 : 'الأعمدة الرقمية'}</p>
+                            <h3 class="text-2xl font-extrabold text-slate-900 dark:text-white mt-1.5">${formatNumber(sum1, 1)}</h3>
+                            <p class="text-xs text-emerald-600 font-semibold mt-1">إجمالي القيم المسجلة</p>
+                        </div>
+                        <div class="p-3 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 rounded-xl"><i data-lucide="sigma" class="w-6 h-6"></i></div>
+                    </div>
+                    <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 shadow-sm flex items-start justify-between">
+                        <div>
+                            <p class="text-xs font-bold text-slate-500 dark:text-slate-400">${num1 ? 'متوسط: ' + num1 : 'المتوسط العام'}</p>
+                            <h3 class="text-2xl font-extrabold text-slate-900 dark:text-white mt-1.5">${formatNumber(avg1, 2)}</h3>
+                            <p class="text-xs text-purple-600 font-semibold mt-1">المتوسط لكل سجل</p>
+                        </div>
+                        <div class="p-3 bg-purple-50 dark:bg-purple-950/60 text-purple-600 rounded-xl"><i data-lucide="calculator" class="w-6 h-6"></i></div>
+                    </div>
+                    <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 shadow-sm flex items-start justify-between">
+                        <div>
+                            <p class="text-xs font-bold text-slate-500 dark:text-slate-400">${num2 ? 'مجموع: ' + num2 : 'عدد الأعمدة'}</p>
+                            <h3 class="text-2xl font-extrabold text-slate-900 dark:text-white mt-1.5">${num2 ? formatNumber(sum2, 1) : Object.keys(state.rawData[0] || {}).length}</h3>
+                            <p class="text-xs text-amber-600 font-semibold mt-1">مؤشر تحليلي إضافي</p>
+                        </div>
+                        <div class="p-3 bg-amber-50 dark:bg-amber-950/60 text-amber-600 rounded-xl"><i data-lucide="layers" class="w-6 h-6"></i></div>
+                    </div>
+                `;
+            }
+
+            lucide.createIcons();
+        }
+
+        // ============================================================================
+        // 6. بناء وتحديث الرسوم البيانية (Chart.js)
+        // ============================================================================
+        function getChartColors() {
+            const isDark = document.documentElement.classList.contains('dark');
+            return {
+                textColor: isDark ? '#cbd5e1' : '#334155',
+                gridColor: isDark ? 'rgba(51, 65, 85, 0.4)' : 'rgba(226, 232, 240, 0.8)',
+                primary: '#3b82f6',
+                secondary: '#10b981',
+                amber: '#f59e0b',
+                rose: '#f43f5e',
+                purple: '#8b5cf6',
+                indigo: '#6366f1',
+                teal: '#14b8a6'
+            };
+        }
+
+        function destroyCharts() {
+            Object.values(state.charts).forEach(chart => {
+                if (chart) chart.destroy();
+            });
+            state.charts = {};
+        }
+
+        function renderCharts() {
+            destroyCharts();
+            Chart.defaults.font.family = "'Cairo', sans-serif";
+            const theme = getChartColors();
+            const data = state.filteredData;
+
+            if (state.schemaMode === 'inventory') {
+                document.getElementById('chart5-card').classList.remove('hidden');
+                renderInventoryCharts(data, theme);
+            } else {
+                renderGenericCharts(data, theme);
+            }
+        }
+
+        function renderInventoryCharts(data, theme) {
+            // تحديث عناوين الرسومات لوضع المخزون
+            document.getElementById('chart1-title').textContent = 'القيمة الإجمالية (SAR) والكميات حسب الفئة';
+            document.getElementById('chart1-sub').textContent = 'مقارنة مالية وكمية عبر تصنيفات المخزون';
+            document.getElementById('chart2-title').textContent = 'توزيع الأصناف حسب الحالة';
+            document.getElementById('chart2-sub').textContent = 'نسبة المنتجات الجديدة والمستعملة والتالفة';
+            document.getElementById('chart3-title').textContent = 'أعلى الدول الموردة (القيمة بالريال)';
+            document.getElementById('chart3-sub').textContent = 'ترتيب الدول حسب إجمالي قيمة التوريد';
+            document.getElementById('chart4-title').textContent = 'الجدول الزمني لإعادة التخزين (شهرياً)';
+            document.getElementById('chart4-sub').textContent = 'تدفق قيمة المخزون الموردة عبر الأشهر';
+
+            // --- الرسم 1: Bar Chart (القيمة والكميات حسب الفئة) ---
+            const catMap = {};
+            data.forEach(item => {
+                const cat = item.Category || 'غير محدد';
+                if (!catMap[cat]) catMap[cat] = { val: 0, qty: 0 };
+                catMap[cat].val += parseFloat(item.Total_Value_SAR) || 0;
+                catMap[cat].qty += parseFloat(item.Quantity_in_Stock) || 0;
+            });
+            const catLabels = Object.keys(catMap);
+            const catLabelsAr = catLabels.map(c => VALUE_LABELS_AR[c] || c);
+
+            state.charts.c1 = new Chart(document.getElementById('chart1'), {
+                type: 'bar',
+                data: {
+                    labels: catLabelsAr,
+                    datasets: [
+                        {
+                            label: 'إجمالي القيمة (ر.س)',
+                            data: catLabels.map(c => catMap[c].val),
+                            backgroundColor: 'rgba(59, 130, 246, 0.85)',
+                            borderRadius: 8,
+                            yAxisID: 'y'
+                        },
+                        {
+                            label: 'الكمية المتوفرة (وحدة)',
+                            data: catLabels.map(c => catMap[c].qty),
+                            backgroundColor: 'rgba(16, 185, 129, 0.85)',
+                            borderRadius: 8,
+                            yAxisID: 'y1'
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    interaction: { mode: 'index', intersect: false },
+                    plugins: {
+                        legend: { labels: { color: theme.textColor, font: { weight: 'bold' } } }
+                    },
+                    scales: {
+                        x: { ticks: { color: theme.textColor }, grid: { display: false } },
+                        y: {
+                            type: 'linear', position: 'right',
+                            ticks: { color: theme.textColor },
+                            grid: { color: theme.gridColor },
+                            title: { display: true, text: 'القيمة (SAR)', color: theme.textColor }
+                        },
+                        y1: {
+                            type: 'linear', position: 'left',
+                            ticks: { color: theme.secondary },
+                            grid: { display: false },
+                            title: { display: true, text: 'الكمية', color: theme.secondary }
+                        }
+                    }
+                }
+            });
+
+            // --- الرسم 2: Doughnut Chart (حالة المنتج) ---
+            const condMap = { 'New': 0, 'Used': 0, 'Damaged': 0 };
+            data.forEach(item => {
+                const c = item.Condition || 'Other';
+                condMap[c] = (condMap[c] || 0) + 1;
+            });
+            const condKeys = Object.keys(condMap).filter(k => condMap[k] > 0 || ['New', 'Used', 'Damaged'].includes(k));
+            const condColors = condKeys.map(k => {
+                if (k === 'New') return '#10b981';
+                if (k === 'Used') return '#3b82f6';
+                if (k === 'Damaged') return '#f43f5e';
+                return '#8b5cf6';
+            });
+
+            state.charts.c2 = new Chart(document.getElementById('chart2'), {
+                type: 'doughnut',
+                data: {
+                    labels: condKeys.map(k => VALUE_LABELS_AR[k] || k),
+                    datasets: [{
+                        data: condKeys.map(k => condMap[k]),
+                        backgroundColor: condColors,
+                        borderWidth: 2,
+                        borderColor: document.documentElement.classList.contains('dark') ? '#0f172a' : '#ffffff',
+                        hoverOffset: 6
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    cutout: '62%',
+                    plugins: {
+                        legend: { position: 'bottom', labels: { color: theme.textColor, padding: 16, font: { weight: 'bold' } } }
+                    }
+                }
+            });
+
+            // --- الرسم 3: Horizontal Bar Chart (أعلى الدول الموردة) ---
+            const countryMap = {};
+            data.forEach(item => {
+                const country = item.Supplier_Country || 'غير محدد';
+                countryMap[country] = (countryMap[country] || 0) + (parseFloat(item.Total_Value_SAR) || 0);
+            });
+            const sortedCountries = Object.entries(countryMap).sort((a, b) => b[1] - a[1]);
+
+            state.charts.c3 = new Chart(document.getElementById('chart3'), {
+                type: 'bar',
+                data: {
+                    labels: sortedCountries.map(x => x[0]),
+                    datasets: [{
+                        label: 'إجمالي قيمة التوريد (ر.س)',
+                        data: sortedCountries.map(x => x[1]),
+                        backgroundColor: 'rgba(16, 185, 129, 0.85)',
+                        borderRadius: 6
+                    }]
+                },
+                options: {
+                    indexAxis: 'y',
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { display: false }
+                    },
+                    scales: {
+                        x: { ticks: { color: theme.textColor }, grid: { color: theme.gridColor } },
+                        y: { ticks: { color: theme.textColor, font: { weight: 'bold' } }, grid: { display: false } }
+                    }
+                }
+            });
+
+            // --- الرسم 4: Line/Area Chart (الجدول الزمني لإعادة التخزين حسب الشهر) ---
+            const monthMap = {};
+            data.forEach(item => {
+                if (!item.Last_Restock_Date) return;
+                const ym = String(item.Last_Restock_Date).slice(0, 7); // YYYY-MM
+                monthMap[ym] = (monthMap[ym] || 0) + (parseFloat(item.Total_Value_SAR) || 0);
+            });
+            const sortedMonths = Object.keys(monthMap).sort();
+            const monthLabelsAr = sortedMonths.map(ym => {
+                const [y, m] = ym.split('-');
+                return `${MONTH_NAMES_AR[m] || m} ${y}`;
+            });
+
+            state.charts.c4 = new Chart(document.getElementById('chart4'), {
+                type: 'line',
+                data: {
+                    labels: monthLabelsAr,
+                    datasets: [{
+                        label: 'قيمة إعادة التخزين (ر.س)',
+                        data: sortedMonths.map(m => monthMap[m]),
+                        borderColor: '#8b5cf6',
+                        backgroundColor: 'rgba(139, 92, 246, 0.18)',
+                        borderWidth: 3,
+                        fill: true,
+                        tension: 0.35,
+                        pointBackgroundColor: '#8b5cf6',
+                        pointRadius: 5
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { labels: { color: theme.textColor, font: { weight: 'bold' } } }
+                    },
+                    scales: {
+                        x: { ticks: { color: theme.textColor }, grid: { display: false } },
+                        y: { ticks: { color: theme.textColor }, grid: { color: theme.gridColor } }
+                    }
+                }
+            });
+
+            // --- الرسم 5: Stacked Bar Chart (مواقع المستودعات وحالة المخزون) ---
+            const whMap = {};
+            data.forEach(item => {
+                const wh = item.Warehouse_Location || 'غير محدد';
+                if (!whMap[wh]) whMap[wh] = { 'In Stock': 0, 'Low Stock': 0 };
+                const status = item.Stock_Status === 'Low Stock' ? 'Low Stock' : 'In Stock';
+                whMap[wh][status] += parseFloat(item.Quantity_in_Stock) || 0;
+            });
+            const sortedWh = Object.keys(whMap).sort();
+
+            state.charts.c5 = new Chart(document.getElementById('chart5'), {
+                type: 'bar',
+                data: {
+                    labels: sortedWh.map(w => `مستودع ${w}`),
+                    datasets: [
+                        {
+                            label: 'متوفر (In Stock)',
+                            data: sortedWh.map(w => whMap[w]['In Stock']),
+                            backgroundColor: 'rgba(59, 130, 246, 0.85)',
+                            borderRadius: 6
+                        },
+                        {
+                            label: 'مخزون منخفض (Low Stock)',
+                            data: sortedWh.map(w => whMap[w]['Low Stock']),
+                            backgroundColor: 'rgba(245, 158, 11, 0.9)',
+                            borderRadius: 6
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { labels: { color: theme.textColor, font: { weight: 'bold' } } }
+                    },
+                    scales: {
+                        x: { stacked: true, ticks: { color: theme.textColor }, grid: { display: false } },
+                        y: { stacked: true, ticks: { color: theme.textColor }, grid: { color: theme.gridColor }, title: { display: true, text: 'الكمية (وحدة)', color: theme.textColor } }
+                    }
+                }
+            });
+        }
+
+        // رسوم بيانية ديناميكية لأي ملف Excel مختلف الهيكل
+        function renderGenericCharts(data, theme) {
+            const cat1 = state.genericMeta.catCols[0] || Object.keys(data[0] || {})[0];
+            const cat2 = state.genericMeta.catCols[1] || cat1;
+            const num1 = state.genericMeta.numCols[0];
+            const num2 = state.genericMeta.numCols[1];
+
+            document.getElementById('chart1-title').textContent = num1 ? `تحليل (${num1}) حسب (${cat1})` : `توزيع السجلات حسب (${cat1})`;
+            document.getElementById('chart1-sub').textContent = 'تجميع ديناميكي تلقائي من الملف المرفوع';
+            document.getElementById('chart2-title').textContent = `نسب التوزيع حسب (${cat2})`;
+            document.getElementById('chart2-sub').textContent = 'النسب المئوية للفئات';
+            document.getElementById('chart3-title').textContent = num2 ? `أعلى القيم في (${num2}) حسب (${cat1})` : `عدد السجلات لكل (${cat1})`;
+            document.getElementById('chart3-sub').textContent = 'مقارنة أفقية لأعلى التصنيفات';
+            document.getElementById('chart4-title').textContent = state.genericMeta.dateCol ? `التطور الزمني حسب (${state.genericMeta.dateCol})` : `مقارنة تراكمية عبر السجلات`;
+            document.getElementById('chart4-sub').textContent = 'تحليل الاتجاه العام للبيانات';
+            document.getElementById('chart5-card').classList.add('hidden');
+
+            // تجميع حسب cat1
+            const g1 = {};
+            data.forEach(r => {
+                const k = String(r[cat1] || 'غير محدد');
+                if (!g1[k]) g1[k] = { v1: 0, v2: 0, count: 0 };
+                g1[k].v1 += num1 ? (parseFloat(r[num1]) || 0) : 1;
+                g1[k].v2 += num2 ? (parseFloat(r[num2]) || 0) : 1;
+                g1[k].count += 1;
+            });
+            const labels1 = Object.keys(g1).slice(0, 15);
+
+            state.charts.c1 = new Chart(document.getElementById('chart1'), {
+                type: 'bar',
+                data: {
+                    labels: labels1,
+                    datasets: [{
+                        label: num1 || 'عدد السجلات',
+                        data: labels1.map(k => g1[k].v1),
+                        backgroundColor: 'rgba(59, 130, 246, 0.85)',
+                        borderRadius: 8
+                    }]
+                },
+                options: {
+                    responsive: true, maintainAspectRatio: false,
+                    plugins: { legend: { labels: { color: theme.textColor } } },
+                    scales: {
+                        x: { ticks: { color: theme.textColor }, grid: { display: false } },
+                        y: { ticks: { color: theme.textColor }, grid: { color: theme.gridColor } }
+                    }
+                }
+            });
+
+            // رسم 2 دائري
+            const g2 = {};
+            data.forEach(r => {
+                const k = String(r[cat2] || 'غير محدد');
+                g2[k] = (g2[k] || 0) + 1;
+            });
+            const labels2 = Object.keys(g2).slice(0, 8);
+            const palette = ['#3b82f6', '#10b981', '#f59e0b', '#f43f5e', '#8b5cf6', '#06b6d4', '#ec4899', '#64748b'];
+
+            state.charts.c2 = new Chart(document.getElementById('chart2'), {
+                type: 'doughnut',
+                data: {
+                    labels: labels2,
+                    datasets: [{
+                        data: labels2.map(k => g2[k]),
+                        backgroundColor: palette,
+                        borderWidth: 2
+                    }]
+                },
+                options: {
+                    responsive: true, maintainAspectRatio: false,
+                    plugins: { legend: { position: 'bottom', labels: { color: theme.textColor } } }
+                }
+            });
+
+            // رسم 3 أفقي
+            state.charts.c3 = new Chart(document.getElementById('chart3'), {
+                type: 'bar',
+                data: {
+                    labels: labels1,
+                    datasets: [{
+                        label: num2 || 'عدد السجلات',
+                        data: labels1.map(k => num2 ? g1[k].v2 : g1[k].count),
+                        backgroundColor: 'rgba(16, 185, 129, 0.85)',
+                        borderRadius: 6
+                    }]
+                },
+                options: {
+                    indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+                    plugins: { legend: { labels: { color: theme.textColor } } },
+                    scales: {
+                        x: { ticks: { color: theme.textColor }, grid: { color: theme.gridColor } },
+                        y: { ticks: { color: theme.textColor }, grid: { display: false } }
+                    }
+                }
+            });
+
+            // رسم 4 خطي
+            const lineLabels = data.slice(0, 25).map((r, i) => state.genericMeta.dateCol ? String(r[state.genericMeta.dateCol]).slice(0, 10) : `#${i + 1}`);
+            const lineVals = data.slice(0, 25).map(r => num1 ? (parseFloat(r[num1]) || 0) : 1);
+
+            state.charts.c4 = new Chart(document.getElementById('chart4'), {
+                type: 'line',
+                data: {
+                    labels: lineLabels,
+                    datasets: [{
+                        label: num1 || 'القيمة',
+                        data: lineVals,
+                        borderColor: '#8b5cf6',
+                        backgroundColor: 'rgba(139, 92, 246, 0.15)',
+                        fill: true,
+                        tension: 0.3
+                    }]
+                },
+                options: {
+                    responsive: true, maintainAspectRatio: false,
+                    plugins: { legend: { labels: { color: theme.textColor } } },
+                    scales: {
+                        x: { ticks: { color: theme.textColor }, grid: { display: false } },
+                        y: { ticks: { color: theme.textColor }, grid: { color: theme.gridColor } }
+                    }
+                }
+            });
+        }
+
+        // ============================================================================
+        // 7. عرض الجدول المدمج القابل للطي
+        // ============================================================================
+        function renderSummaryTable() {
+            const thead = document.getElementById('summary-table-head');
+            const tbody = document.getElementById('summary-table-body');
+            const badge = document.getElementById('table-count-badge');
+            const data = state.filteredData;
+
+            badge.textContent = `${data.length} سجل`;
+
+            if (data.length === 0) {
+                thead.innerHTML = '';
+                tbody.innerHTML = `<tr><td class="p-6 text-center text-slate-500 font-bold">لا توجد سجلات تطابق الفلاتر المحددة حالياً.</td></tr>`;
+                return;
+            }
+
+            if (state.schemaMode === 'inventory') {
+                thead.innerHTML = `
+                    <tr>
+                        <th class="px-4 py-3 font-bold">الرمز</th>
+                        <th class="px-4 py-3 font-bold">اسم الصنف</th>
+                        <th class="px-4 py-3 font-bold">الفئة</th>
+                        <th class="px-4 py-3 font-bold">الكمية</th>
+                        <th class="px-4 py-3 font-bold">سعر الوحدة</th>
+                        <th class="px-4 py-3 font-bold">القيمة الإجمالية</th>
+                        <th class="px-4 py-3 font-bold">المورد والدولة</th>
+                        <th class="px-4 py-3 font-bold">المستودع</th>
+                        <th class="px-4 py-3 font-bold">الحالة</th>
+                        <th class="px-4 py-3 font-bold">التوفر</th>
+                    </tr>
+                `;
+
+                tbody.innerHTML = data.map(row => {
+                    const condBadge = row.Condition === 'Damaged' 
+                        ? 'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300' 
+                        : (row.Condition === 'New' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300' : 'bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300');
+                    const stockBadge = row.Stock_Status === 'Low Stock'
+                        ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
+                        : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300';
+
+                    return `
+                        <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
+                            <td class="px-4 py-2.5 font-mono text-xs font-bold">${row.Item_ID}</td>
+                            <td class="px-4 py-2.5 font-semibold">${row.Item_Name}</td>
+                            <td class="px-4 py-2.5">${VALUE_LABELS_AR[row.Category] || row.Category}</td>
+                            <td class="px-4 py-2.5 font-bold">${formatNumber(row.Quantity_in_Stock)}</td>
+                            <td class="px-4 py-2.5">${formatNumber(row.Unit_Price_SAR, 2)} ر.س</td>
+                            <td class="px-4 py-2.5 font-bold text-blue-600 dark:text-blue-400">${formatNumber(row.Total_Value_SAR, 2)} ر.س</td>
+                            <td class="px-4 py-2.5 text-xs">${row.Supplier_Name} <span class="text-slate-400">(${row.Supplier_Country})</span></td>
+                            <td class="px-4 py-2.5 font-bold">${row.Warehouse_Location}</td>
+                            <td class="px-4 py-2.5"><span class="px-2 py-0.5 rounded-md text-xs font-bold ${condBadge}">${VALUE_LABELS_AR[row.Condition] || row.Condition}</span></td>
+                            <td class="px-4 py-2.5"><span class="px-2 py-0.5 rounded-md text-xs font-bold ${stockBadge}">${VALUE_LABELS_AR[row.Stock_Status] || row.Stock_Status}</span></td>
+                        </tr>
+                    `;
+                }).join('');
+            } else {
+                const cols = Object.keys(data[0]).slice(0, 8);
+                thead.innerHTML = `<tr>${cols.map(c => `<th class="px-4 py-3 font-bold">${c}</th>`).join('')}</tr>`;
+                tbody.innerHTML = data.slice(0, 100).map(row => `
+                    <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                        ${cols.map(c => `<td class="px-4 py-2.5 text-xs">${row[c] ?? ''}</td>`).join('')}
+                    </tr>
+                `).join('');
+            }
+        }
+
+        // ============================================================================
+        // 8. معالجة رفع ملفات Excel (SheetJS)
+        // ============================================================================
+        document.getElementById('excel-upload').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(evt) {
+                try {
+                    const bstr = evt.target.result;
+                    const workbook = XLSX.read(bstr, { type: 'binary', cellDates: true });
+                    const firstSheetName = workbook.SheetNames[0];
+                    const worksheet = workbook.Sheets[firstSheetName];
+                    const jsonData = XLSX.utils.sheet_to_json(worksheet, { defval: '' });
+
+                    if (!jsonData || jsonData.length === 0) {
+                        showToast('الملف المرفوع فارغ أو لا يحتوي على بيانات صالحة.', 'error');
+                        return;
+                    }
+
+                    // تنسيق التواريخ إن وجدت ككائنات Date
+                    const cleanedData = jsonData.map(row => {
+                        const newRow = {};
+                        for (const [k, v] of Object.entries(row)) {
+                            if (v instanceof Date && !isNaN(v)) {
+                                newRow[k] = v.toISOString().split('T')[0];
+                            } else {
+                                newRow[k] = v;
+                            }
+                        }
+                        return newRow;
+                    });
+
+                    state.rawData = cleanedData;
+                    document.getElementById('dataset-subtitle').textContent = `الملف النشط: ${file.name} (${cleanedData.length} سجل)`;
+
+                    detectSchema(state.rawData);
+                    buildFilterControls();
+                    applyFiltersAndRender();
+
+                    showToast(`تم تحميل "${file.name}" وتحديث كافة الرسوم والفلاتر بنجاح!`, 'success');
+                } catch (err) {
+                    console.error(err);
+                    showToast('حدث خطأ أثناء قراءة ملف Excel. يرجى التأكد من صيغة الملف.', 'error');
+                }
+            };
+            reader.readAsBinaryString(file);
+            e.target.value = ''; // السماح برفع نفس الملف مجدداً إذا لزم الأمر
+        });
+
+        // ============================================================================
+        // 9. القراءة الصوتية باللغة العربية (Web Speech API)
+        // ============================================================================
+        const ttsBtn = document.getElementById('tts-btn');
+        const ttsText = document.getElementById('tts-text');
+
+        function stopSpeech() {
+            if ('speechSynthesis' in window) {
+                window.speechSynthesis.cancel();
+            }
+            state.isSpeaking = false;
+            ttsBtn.classList.remove('speaking-active', 'bg-rose-600', 'hover:bg-rose-700');
+            ttsBtn.classList.add('bg-emerald-600', 'hover:bg-emerald-700');
+            ttsText.textContent = 'قراءة الملخص صوتياً';
+        }
+
+        function generateArabicSummaryText() {
+            const data = state.filteredData;
+            if (data.length === 0) {
+                return 'لا توجد بيانات مطابقة للفلاتر المحددة حالياً.';
+            }
+
+            if (state.schemaMode === 'inventory') {
+                const totalValue = Math.round(data.reduce((s, i) => s + (parseFloat(i.Total_Value_SAR) || 0), 0));
+                const totalQty = Math.round(data.reduce((s, i) => s + (parseFloat(i.Quantity_in_Stock) || 0), 0));
+                const lowStock = data.filter(i => i.Stock_Status === 'Low Stock').length;
+                const damaged = data.filter(i => i.Condition === 'Damaged').length;
+
+                // أعلى فئة من حيث القيمة
+                const catTotals = {};
+                data.forEach(i => {
+                    catTotals[i.Category] = (catTotals[i.Category] || 0) + (parseFloat(i.Total_Value_SAR) || 0);
+                });
+                const topCat = Object.entries(catTotals).sort((a, b) => b[1] - a[1])[0];
+                const topCatName = topCat ? (VALUE_LABELS_AR[topCat[0]] || topCat[0]) : '';
+
+                return `ملخص لوحة تحكم المخزون الحالية. عدد الأصناف المعروضة هو ${data.length} صنف، بإجمالي كميات متوفرة تبلغ ${totalQty} وحدة، وقيمة إجمالية تقدر بـ ${totalValue} ريال سعودي. تتصدر فئة ${topCatName} قائمة المخزون من حيث القيمة. كما يوجد ${lowStock} أصناف ذات مخزون منخفض، و ${damaged} أصناف تالفة تتطلب المراجعة.`;
+            } else {
+                const num1 = state.genericMeta.numCols[0];
+                const sum1 = num1 ? Math.round(data.reduce((s, r) => s + (parseFloat(r[num1]) || 0), 0)) : 0;
+                return `ملخص البيانات المرفوعة. يبلغ عدد السجلات المعروضة حالياً ${data.length} سجل. ${num1 ? `ومجموع عمود ${num1} يساوي ${sum1}.` : ''}`;
+            }
+        }
+
+        ttsBtn.addEventListener('click', () => {
+            if (!('speechSynthesis' in window)) {
+                showToast('متصفحك لا يدعم ميزة القراءة الصوتية.', 'error');
+                return;
+            }
+
+            if (state.isSpeaking) {
+                stopSpeech();
+                return;
+            }
+
+            const summary = generateArabicSummaryText();
+            const utterance = new SpeechSynthesisUtterance(summary);
+            utterance.lang = 'ar-SA';
+            utterance.rate = 0.95;
+
+            // محاولة اختيار صوت عربي متاح في النظام
+            const voices = window.speechSynthesis.getVoices();
+            const arVoice = voices.find(v => v.lang.includes('ar'));
+            if (arVoice) utterance.voice = arVoice;
+
+            utterance.onstart = () => {
+                state.isSpeaking = true;
+                ttsBtn.classList.remove('bg-emerald-600', 'hover:bg-emerald-700');
+                ttsBtn.classList.add('speaking-active', 'bg-rose-600', 'hover:bg-rose-700');
+                ttsText.textContent = 'إيقاف القراءة';
+            };
+
+            utterance.onend = () => stopSpeech();
+            utterance.onerror = () => stopSpeech();
+
+            window.speechSynthesis.cancel();
+            window.speechSynthesis.speak(utterance);
+        });
+
+        // ============================================================================
+        // 10. التبديل بين الوضع الليلي والفاتح + إعادة الضبط + طي الجدول
+        // ============================================================================
+        document.getElementById('theme-toggle').addEventListener('click', () => {
+            document.documentElement.classList.toggle('dark');
+            renderCharts(); // تحديث ألوان محاور وخطوط الرسوم البيانية فوراً
+        });
+
+        document.getElementById('reset-filters-btn').addEventListener('click', () => {
+            Object.keys(state.filters).forEach(k => state.filters[k] = 'ALL');
+            updateFilterUIState();
+            applyFiltersAndRender();
+            showToast('تمت إعادة ضبط جميع الفلاتر.', 'info');
+        });
+
+        document.getElementById('toggle-table-btn').addEventListener('click', () => {
+            state.tableExpanded = !state.tableExpanded;
+            const wrapper = document.getElementById('table-wrapper');
+            const label = document.getElementById('table-toggle-label');
+            const chevron = document.getElementById('table-chevron');
+
+            if (state.tableExpanded) {
+                wrapper.classList.remove('hidden');
+                label.textContent = 'إخفاء الجدول';
+                chevron.classList.add('rotate-180');
+            } else {
+                wrapper.classList.add('hidden');
+                label.textContent = 'إظهار الجدول';
+                chevron.classList.remove('rotate-180');
+            }
+        });
+
+        // ============================================================================
+        // 11. التهيئة الأولية عند تحميل الصفحة
+        // ============================================================================
+        window.addEventListener('DOMContentLoaded', () => {
+            detectSchema(state.rawData);
+            buildFilterControls();
+            applyFiltersAndRender();
+            lucide.createIcons();
+        });
+    </script>
+</body>
+</html>
